@@ -1,0 +1,17 @@
+# Playwright
+node_modules/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+/.features-gen/
+
+# Custom dashboard: generated fresh from scripts/report/report-template.html on every run
+/automation-report.html
+/automation-report-media/
+/automation-history*.json
+
+# Env
+.env
+.npmrc

@@ -1,0 +1,222 @@
+# Automation pipeline (Playwright + playwright-bdd) with the customized dashboard report.
+#
+# Pushes and MR events run the cheap verify jobs only; the Run pipeline form and schedules run the suite.
+# Secrets (API_TOKEN, UI_PASSWORD, DB_PASSWORD, SLACK_WEBHOOK_URL) belong in masked CI/CD variables, not .env.
+
+stages:
+  - verify
+  - test
+  - report
+
+# Variables with a `description` show as fields on the Run pipeline form.
+variables:
+  TEST_PROJECT:
+    description: "Which suite to run."
+    value: "both"
+    options:
+      - "both"
+      - "api"
+      - "ui"
+
+  TEST_ENV:
+    description: "Environment to run against (URLs in src/config/envConfig.ts)."
+    value: "DEMO"
+    options:
+      - "DEMO"
+      - "QA"
+      - "STAGE"
+
+  # A leading "@" becomes --grep; anything else (a feature file, a path) is passed through as-is.
+  TAG_COMMAND:
+    description: "Tags (e.g. @Regression, @Smoke|@TC-1001) or test arguments."
+    value: "@Regression"
+
+  WORKERS:
+    description: "How many tests run in parallel."
+    value: "4"
+    options: ["1", "2", "4", "8"]
+
+  RETRY_COUNT:
+    description: "How many times a failing test is retried."
+    value: "2"
+    options: ["0", "1", "2", "3"]
+
+  # Browsers ship in the image below; skip the redundant download.
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+
+cache:
+  key:
+    files:
+      - package-lock.json
+  paths:
+    - .npm
+
+# Keep the image tag in step with the pinned @playwright/test version in package.json.
+.node:
+  image: mcr.microsoft.com/playwright:v1.62.1-jammy
+  before_script:
+    - npm ci --cache .npm --prefer-offline
+
+.verify-rules:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+
+# Compiles the features and type-checks the steps without calling anything.
+bddgen-verify:
+  extends: [.node, .verify-rules]
+  stage: verify
+  needs: []
+  script:
+    - npm run bddgen
+    - npm run typecheck
+
+lint-verify:
+  extends: [.node, .verify-rules]
+  stage: verify
+  needs: []
+  script:
+    - npm run lint
+    - npm run format:check
+
+# Unit tests of the report generator, history and Slack scripts (node:test, no extra dependency).
+scripts-test:
+  extends: [.node, .verify-rules]
+  stage: verify
+  needs: []
+  script:
+    - npm run test:scripts
+
+regression:
+  extends: .node
+  stage: test
+  needs: []
+  script:
+    # The History tab draws earlier runs from automation-history.<scope>.json, pulled from the last
+    # successful save-history-<scope> job. Never fails the job: no earlier run means a fresh start.
+    - |
+      case "$TEST_PROJECT" in
+        both|'') export HISTORY_SCOPE=all ;;
+        *) export HISTORY_SCOPE="$TEST_PROJECT" ;;
+      esac
+    - node ci/fetch-run-history.js
+    - npm run bddgen
+    - |
+      if [ -z "$TAG_COMMAND" ]; then echo "TAG_COMMAND is empty"; exit 1; fi
+      case "$TEST_PROJECT" in
+        both|'') proj= ;;
+        *) proj="--project=$TEST_PROJECT" ;;
+      esac
+      # Expanded unquoted for word splitting only, never through eval: the value comes from a form.
+      case "$TAG_COMMAND" in
+        @*) set -- $proj --grep "$TAG_COMMAND" --grep-invert @DemoFailure ;;
+        *)  set -- $proj $TAG_COMMAND ;;
+      esac
+      echo "Running: npx playwright test $*"
+      npx playwright test "$@"
+  # Lets notify-slack link to this job's own report artifact; runs even when the script failed.
+  after_script:
+    - echo "REGRESSION_JOB_ID=$CI_JOB_ID" > report.env
+  artifacts:
+    when: always
+    name: "Automation Report - $TEST_ENV"
+    paths:
+      - test-results/
+      - automation-report.html
+      - automation-report-media/
+      - automation-history.*.json
+      - report.env
+    # The report already holds its own copy of these.
+    exclude:
+      - test-results/**/*.webm
+      - test-results/**/*.zip
+    reports:
+      junit: test-results/junit.xml
+    expire_in: 30 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "schedule"'
+    - when: never
+
+# Publishes the latest report at <pages-url>/automation-report.html.
+pages:
+  stage: report
+  image: alpine:3.20
+  needs:
+    - job: regression
+      artifacts: true
+  script:
+    - mkdir -p public
+    - cp automation-report.html public/automation-report.html
+    - "[ -d automation-report-media ] && cp -r automation-report-media public/ || true"
+    - printf '<!doctype html><meta charset="utf-8"><title>Automation</title><p><a href="automation-report.html">Automation report</a></p>' > public/index.html
+  artifacts:
+    paths:
+      - public
+    expire_in: 30 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "schedule"'
+      when: always
+    - when: never
+
+# Re-publishes the run history from a job that passes, since GitLab only serves artifacts of
+# successful jobs and a regression job with failures ends red. One job per scope, so API and UI
+# pipelines never overwrite one another's history. Only full @Regression runs are recorded.
+.save-history:
+  stage: report
+  image: alpine:3.20
+  needs:
+    - job: regression
+      artifacts: true
+  script:
+    - test -f automation-history.$HISTORY_SCOPE.json
+  artifacts:
+    paths:
+      - automation-history.$HISTORY_SCOPE.json
+    expire_in: 90 days
+  allow_failure: true
+
+save-history-api:
+  extends: .save-history
+  variables:
+    HISTORY_SCOPE: api
+  rules:
+    - if: '($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "schedule") && $TAG_COMMAND == "@Regression" && $TEST_PROJECT == "api"'
+      when: always
+    - when: never
+
+save-history-ui:
+  extends: .save-history
+  variables:
+    HISTORY_SCOPE: ui
+  rules:
+    - if: '($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "schedule") && $TAG_COMMAND == "@Regression" && $TEST_PROJECT == "ui"'
+      when: always
+    - when: never
+
+save-history-all:
+  extends: .save-history
+  variables:
+    HISTORY_SCOPE: all
+  rules:
+    - if: '($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "schedule") && $TAG_COMMAND == "@Regression" && $TEST_PROJECT == "both"'
+      when: always
+    - when: never
+
+# Posts the run's totals to Slack after a scheduled run. No `needs:`, so it still runs when the
+# regression job failed (that is when it matters); `dependencies:` still fetches the JUnit file.
+# Needs SLACK_WEBHOOK_URL as a masked CI/CD variable. Node 22 has global fetch, so no npm ci.
+notify-slack:
+  stage: report
+  image: node:22-alpine
+  dependencies:
+    - regression
+  variables:
+    TEST_SUITE: "$TEST_PROJECT"
+  script:
+    - if [ -f report.env ]; then set -a; . report.env; set +a; fi
+    - node scripts/notify-slack.js
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: always
+    - when: never

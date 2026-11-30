@@ -1,0 +1,4 @@
+<testsuites id="" name="" tests="50" failures="3" skipped="2" errors="1" time="410.9">
+  <testsuite name="src/bdd/features/api/example.api.feature" timestamp="2026-08-20T10:00:00.000Z" hostname="" tests="50" failures="3" skipped="2" time="410.9" errors="1">
+  </testsuite>
+</testsuites>

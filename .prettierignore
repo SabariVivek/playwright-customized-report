@@ -1,0 +1,13 @@
+node_modules
+.features-gen
+playwright-report
+test-results
+playwright/.auth
+automation-report.html
+automation-report-media
+automation-history*.json
+src/data/request_body
+src/data/schemas
+*.md
+scripts/report/report-template.html
+package-lock.json

@@ -1,0 +1,53 @@
+{
+  "name": "playwright-customized-report",
+  "version": "1.0.0",
+  "description": "Playwright + playwright-bdd test automation template with a customized HTML dashboard report",
+  "scripts": {
+    "bddgen": "bddgen",
+    "test": "npm run bddgen && playwright test --grep-invert @DemoFailure",
+    "test:api": "npm run bddgen && playwright test --project=api --grep-invert @DemoFailure",
+    "test:ui": "npm run bddgen && playwright test --project=ui --grep-invert @DemoFailure",
+    "test:ui:headed": "npm run bddgen && playwright test --project=ui --grep-invert @DemoFailure --headed",
+    "test:smoke": "npm run bddgen && playwright test --grep @Smoke --grep-invert @DemoFailure",
+    "test:regression": "npm run bddgen && playwright test --grep @Regression --grep-invert @DemoFailure",
+    "test:demo": "npm run bddgen && playwright test",
+    "report": "node scripts/report/generate-dashboard.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "notify:slack": "node scripts/notify-slack.js",
+    "test:scripts": "node --test \"scripts/__tests__/*.test.js\""
+  },
+  "keywords": [
+    "playwright",
+    "playwright-bdd",
+    "cucumber",
+    "bdd",
+    "api-testing",
+    "ui-testing",
+    "custom-report"
+  ],
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@faker-js/faker": "^10.6.0",
+    "@playwright/test": "1.62.1",
+    "@types/node": "^26.1.2",
+    "@types/pg": "^8.20.3",
+    "ajv": "^8.20.0",
+    "dotenv": "^17.4.2",
+    "eslint": "^10.11.0",
+    "eslint-config-prettier": "^10.1.8",
+    "pg": "^8.22.0",
+    "playwright-bdd": "^9.2.0",
+    "prettier": "^3.9.8",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.70.1"
+  }
+}
